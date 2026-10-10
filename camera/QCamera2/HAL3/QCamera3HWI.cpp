@@ -369,6 +369,9 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
       mOpMode(CAMERA3_STREAM_CONFIGURATION_NORMAL_MODE),
       mFirstFrameNumberInBatch(0),
       mNeedSensorRestart(false),
+      mIsManualExp(false),
+      mIsManualIso(false),
+      mRequestedFpsRange{0, 0},
       mMinInFlightRequests(MIN_INFLIGHT_REQUESTS),
       mMaxInFlightRequests(MAX_INFLIGHT_REQUESTS),
       mLdafCalibExist(false),
@@ -379,9 +382,7 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
       mIsMainCamera(true),
       mLinkedCameraId(0),
       m_pRelCamSyncHeap(NULL),
-      m_pRelCamSyncBuf(NULL),
-      mBootToMonoTimestampOffset(0),
-      mUseAVTimer(false)
+      m_pRelCamSyncBuf(NULL)
 {
     getLogLevel();
     m_perfLock.lock_init();
@@ -794,23 +795,6 @@ int QCamera3HardwareInterface::openCamera()
         pthread_mutex_unlock(&gCamLock);
     }
 
-    // Setprop to decide the time source (whether boottime or monotonic).
-    // By default, use monotonic time.
-    property_get("persist.vendor.camera.time.monotonic", value, "1");
-    mBootToMonoTimestampOffset = 0;
-    if (atoi(value) == 1) {
-        // if monotonic is set, then need to use time in monotonic.
-        // So, Measure the clock offset between BOOTTIME and MONOTONIC
-        // The clock domain source for ISP is BOOTTIME and
-        // for display is MONOTONIC
-        // The below offset is used to convert from clock domain of other subsystem
-        // (hardware composer) to that of camera. Assumption is that this
-        // offset won't change during the life cycle of the camera device. In other
-        // words, camera device shouldn't be open during CPU suspend.
-        mBootToMonoTimestampOffset = QCameraCommon::getBootToMonoTimeOffset();
-    }
-    LOGH("mBootToMonoTimestampOffset = %lld", mBootToMonoTimestampOffset);
-
     //fill the session id needed while linking dual cam
     pthread_mutex_lock(&gCamLock);
     rc = mCameraHandle->ops->get_session_id(mCameraHandle->camera_handle,
@@ -881,6 +865,9 @@ int QCamera3HardwareInterface::closeCamera()
         m_pRelCamSyncHeap = NULL;
         m_pRelCamSyncBuf = NULL;
     }
+
+    mIsManualExp = false;
+    mIsManualIso = false;
 
     rc = mCameraHandle->ops->close_camera(mCameraHandle->camera_handle);
     mCameraHandle = NULL;
@@ -2918,11 +2905,9 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
     int64_t capture_time;
     nsecs_t currentSysTime;
 
-    // Convert Boottime from camera to Monotime except for VT usecase where AVTimer is used.
-    uint8_t timestampSource = TIME_SOURCE;
-    nsecs_t timeOffset = mBootToMonoTimestampOffset;
-    if (mUseAVTimer || (ANDROID_SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN != timestampSource))
-        timeOffset = 0;
+    // Sanders supplies CAM_INTF_META_SENSOR_TIMESTAMP in CLOCK_MONOTONIC.
+    // Forward it unchanged; subtracting the BOOTTIME-to-MONOTONIC offset
+    // would make the timestamp negative.
 
     int32_t *p_frame_number_valid =
             POINTER_OF_META(CAM_INTF_META_FRAME_NUMBER_VALID, metadata);
@@ -2949,7 +2934,7 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
     }
     frame_number_valid =        *p_frame_number_valid;
     frame_number =              *p_frame_number;
-    capture_time =              *p_capture_time - timeOffset;
+    capture_time =              *p_capture_time;
     urgent_frame_number_valid = *p_urgent_frame_number_valid;
     urgent_frame_number =       *p_urgent_frame_number;
     currentSysTime =            systemTime(CLOCK_MONOTONIC);
@@ -3042,8 +3027,8 @@ void QCamera3HardwareInterface::handleMetadataWithLock(
                     j != i->buffers.end(); j++) {
                 QCamera3ProcessingChannel *channel = (QCamera3ProcessingChannel *)j->stream->priv;
                 uint32_t streamID = channel->getStreamID(channel->getStreamTypeMask());
-                for (uint32_t k = 0; k < p_cam_frame_drop->num_streams; k++) {
-                    if (streamID == p_cam_frame_drop->streamID[k]) {
+                for (uint32_t k = 0; k < p_cam_frame_drop->num_streams && k < MAX_NUM_STREAMS; k++) {
+                    if (streamID == p_cam_frame_drop->stream_request[k].streamID) {
                         // Send Error notify to frameworks with CAMERA3_MSG_ERROR_BUFFER
                         LOGE("Start of reporting error frame#=%u, streamID=%u",
                                  i->frame_number, streamID);
@@ -3657,8 +3642,6 @@ int QCamera3HardwareInterface::processCaptureRequest(
 
             if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_USE_AV_TIMER, *use_av_timer)) {
                 rc = BAD_VALUE;
-            } else {
-                mUseAVTimer = *use_av_timer;
             }
         }
 
@@ -3977,7 +3960,7 @@ no_error:
     }
 
     uint32_t frameNumber = request->frame_number;
-    cam_stream_ID_t streamID;
+    cam_stream_ID_t streamID = {};
 
     if (mFlushPerf) {
         //we cannot accept any requests during flush
@@ -4006,6 +3989,9 @@ no_error:
                                     frameNumber);
     // Acquire all request buffers first
     streamID.num_streams = 0;
+    for (auto &entry : streamID.stream_request) {
+        entry.buf_index = -1;
+    }
     int blob_request = 0;
     uint32_t snapshotStreamId = 0;
     for (size_t i = 0; i < request->num_output_buffers; i++) {
@@ -4033,7 +4019,12 @@ no_error:
            }
         }
 
-        streamID.streamID[streamID.num_streams] =
+        if (streamID.num_streams == MAX_NUM_STREAMS) {
+            LOGE("Too many requested streams for the Motorola camera ABI");
+            pthread_mutex_unlock(&mMutex);
+            return BAD_VALUE;
+        }
+        streamID.stream_request[streamID.num_streams].streamID =
             channel->getStreamID(channel->getStreamTypeMask());
         streamID.num_streams++;
 
@@ -4047,7 +4038,12 @@ no_error:
     }
     if (blob_request && mRawDumpChannel) {
         LOGD("Trigger Raw based on blob request if Raw dump is enabled");
-        streamID.streamID[streamID.num_streams] =
+        if (streamID.num_streams == MAX_NUM_STREAMS) {
+            LOGE("Too many requested streams for the Motorola camera ABI");
+            pthread_mutex_unlock(&mMutex);
+            return BAD_VALUE;
+        }
+        streamID.stream_request[streamID.num_streams].streamID =
             mRawDumpChannel->getStreamID(mRawDumpChannel->getStreamTypeMask());
         streamID.num_streams++;
     }
@@ -4294,6 +4290,16 @@ no_error:
                 return rc;
             }
         }
+        if (!request->input_buffer && !mBatchSize) {
+            const uint32_t serverId = channel->getStreamID(channel->getStreamTypeMask());
+            for (uint32_t j = 0; j < streamID.num_streams; ++j) {
+                if (streamID.stream_request[j].streamID == serverId) {
+                    const int32_t index = channel->getRequestedBufferIndex(frameNumber);
+                    streamID.stream_request[j].buf_index = index >= 0 ? index : -1;
+                    break;
+                }
+            }
+        }
         pendingBufferIter++;
     }
 
@@ -4318,6 +4324,12 @@ no_error:
             LOGD("set_parms  batchSz: %d IsVidBufReq: %d vidBufTobeQd: %d ",
                      mBatchSize, isVidBufRequested,
                     mToBeQueuedVidBufs);
+            /* Buffer indices are known only after channel->request() queues them.
+             * Batch requests use the stock -1 sentinel instead of individual indices. */
+            if (ADD_SET_PARAM_ENTRY_TO_BATCH(mParameters, CAM_INTF_META_STREAM_ID, streamID)) {
+                pthread_mutex_unlock(&mMutex);
+                return BAD_VALUE;
+            }
             rc = mCameraHandle->ops->set_parms(mCameraHandle->camera_handle,
                     mParameters);
             if (rc < 0) {
@@ -4926,8 +4938,13 @@ QCamera3HardwareInterface::translateFromHalMetadata(
 
     IF_META_AVAILABLE(cam_fps_range_t, float_range, CAM_INTF_PARM_FPS_RANGE, metadata) {
         int32_t fps_range[2];
-        fps_range[0] = (int32_t)float_range->min_fps;
-        fps_range[1] = (int32_t)float_range->max_fps;
+        if (mRequestedFpsRange[1] > 0) {
+            fps_range[0] = mRequestedFpsRange[0];
+            fps_range[1] = mRequestedFpsRange[1];
+        } else {
+            fps_range[0] = (int32_t)float_range->min_fps;
+            fps_range[1] = (int32_t)float_range->max_fps;
+        }
         camMetadata.update(ANDROID_CONTROL_AE_TARGET_FPS_RANGE,
                                       fps_range, 2);
         LOGD("urgent Metadata : ANDROID_CONTROL_AE_TARGET_FPS_RANGE [%d, %d]",
@@ -5101,15 +5118,71 @@ QCamera3HardwareInterface::translateFromHalMetadata(
         camMetadata.update(ANDROID_SCALER_CROP_REGION, scalerCropRegion, 4);
     }
 
-    IF_META_AVAILABLE(int64_t, sensorExpTime, CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata) {
-        LOGD("sensorExpTime = %lld", *sensorExpTime);
-        camMetadata.update(ANDROID_SENSOR_EXPOSURE_TIME , sensorExpTime, 1);
+    uint32_t aecMode = CAM_AE_MODE_ON;
+    IF_META_AVAILABLE(uint32_t, pAeMode, CAM_INTF_META_AEC_MODE, metadata) {
+        aecMode = *pAeMode;
+    }
+
+    int64_t actualExpTime = 0;
+    int32_t actualSensitivity = 0;
+
+    if (aecMode == CAM_AE_MODE_OFF) {
+        // In manual exposure mode, prioritize direct sensor settings
+        IF_META_AVAILABLE(int64_t, sensorExpTime, CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata) {
+            actualExpTime = *sensorExpTime;
+        }
+        IF_META_AVAILABLE(int32_t, sensorSensitivity, CAM_INTF_META_SENSOR_SENSITIVITY, metadata) {
+            actualSensitivity = *sensorSensitivity;
+        }
+        // Fallback to AEC metadata if sensor tags are not populated
+        if (actualExpTime <= 0 || actualSensitivity <= 0) {
+            IF_META_AVAILABLE(cam_3a_params_t, aec_info, CAM_INTF_META_AEC_INFO, metadata) {
+                if (actualExpTime <= 0 && aec_info->exp_time > 0.0f) {
+                    actualExpTime = (int64_t)(aec_info->exp_time * 1000000000.0);
+                }
+                if (actualSensitivity <= 0 && aec_info->iso_value > 0) {
+                    actualSensitivity = aec_info->iso_value;
+                }
+            }
+        }
+    } else {
+        // In auto exposure mode (preview/video), the 3A AEC daemon calculates
+        // dynamic exposure time and ISO sensitivity in real time.
+        // Prioritize CAM_INTF_META_AEC_INFO so framework receives true dynamic AE results.
+        IF_META_AVAILABLE(cam_3a_params_t, aec_info, CAM_INTF_META_AEC_INFO, metadata) {
+            if (aec_info->exp_time > 0.0f) {
+                actualExpTime = (int64_t)(aec_info->exp_time * 1000000000.0);
+            }
+            if (aec_info->iso_value > 0) {
+                actualSensitivity = aec_info->iso_value;
+            }
+        }
+        // Fallback to sensor tags if AEC metadata is unavailable
+        if (actualExpTime <= 0) {
+            IF_META_AVAILABLE(int64_t, sensorExpTime, CAM_INTF_META_SENSOR_EXPOSURE_TIME, metadata) {
+                actualExpTime = *sensorExpTime;
+            }
+        }
+        if (actualSensitivity <= 0) {
+            IF_META_AVAILABLE(int32_t, sensorSensitivity, CAM_INTF_META_SENSOR_SENSITIVITY, metadata) {
+                actualSensitivity = *sensorSensitivity;
+            }
+        }
+    }
+
+    if (actualExpTime > 0) {
+        LOGD("sensorExpTime = %lld", actualExpTime);
+        camMetadata.update(ANDROID_SENSOR_EXPOSURE_TIME, &actualExpTime, 1);
     }
 
     IF_META_AVAILABLE(int64_t, sensorFameDuration,
             CAM_INTF_META_SENSOR_FRAME_DURATION, metadata) {
-        LOGD("sensorFameDuration = %lld", *sensorFameDuration);
-        camMetadata.update(ANDROID_SENSOR_FRAME_DURATION, sensorFameDuration, 1);
+        int64_t frameDuration = *sensorFameDuration;
+        if (actualExpTime > frameDuration) {
+            frameDuration = actualExpTime;
+        }
+        LOGD("sensorFameDuration = %lld", frameDuration);
+        camMetadata.update(ANDROID_SENSOR_FRAME_DURATION, &frameDuration, 1);
     }
 
     IF_META_AVAILABLE(int64_t, sensorRollingShutterSkew,
@@ -5119,14 +5192,14 @@ QCamera3HardwareInterface::translateFromHalMetadata(
                 sensorRollingShutterSkew, 1);
     }
 
-    IF_META_AVAILABLE(int32_t, sensorSensitivity, CAM_INTF_META_SENSOR_SENSITIVITY, metadata) {
-        if(*sensorSensitivity < 100) *sensorSensitivity = 100;
-        LOGD("sensorSensitivity = %d", *sensorSensitivity);
-        camMetadata.update(ANDROID_SENSOR_SENSITIVITY, sensorSensitivity, 1);
+    if (actualSensitivity > 0) {
+        if (actualSensitivity < 100) actualSensitivity = 100;
+        LOGD("sensorSensitivity = %d", actualSensitivity);
+        camMetadata.update(ANDROID_SENSOR_SENSITIVITY, &actualSensitivity, 1);
 
         //calculate the noise profile based on sensitivity
-        double noise_profile_S = computeNoiseModelEntryS(*sensorSensitivity);
-        double noise_profile_O = computeNoiseModelEntryO(*sensorSensitivity);
+        double noise_profile_S = computeNoiseModelEntryS(actualSensitivity);
+        double noise_profile_O = computeNoiseModelEntryO(actualSensitivity);
         double noise_profile[2 * gCamCapability[mCameraId]->num_color_channels];
         for (int i = 0; i < 2 * gCamCapability[mCameraId]->num_color_channels; i += 2) {
             noise_profile[i]   = noise_profile_S;
@@ -6304,6 +6377,7 @@ void QCamera3HardwareInterface::convertFromRegions(cam_area_t &roi,
     roi.rect.top = y_min;
     roi.rect.width = x_max - x_min;
     roi.rect.height = y_max - y_min;
+    roi.rect.motorola_reserved = 0;
 }
 
 /*===========================================================================
@@ -8055,6 +8129,9 @@ int32_t QCamera3HardwareInterface::getSensorSensitivity(int32_t iso_mode)
     int32_t sensitivity;
 
     switch (iso_mode) {
+    case CAM_ISO_MODE_50:
+        sensitivity = 50;
+        break;
     case CAM_ISO_MODE_100:
         sensitivity = 100;
         break;
@@ -8936,8 +9013,26 @@ int32_t QCamera3HardwareInterface::setHalFpsRange(const CameraMetadata &settings
     fps_range.video_min_fps = fps_range.min_fps;
     fps_range.video_max_fps = fps_range.max_fps;
 
+    mRequestedFpsRange[0] = (int32_t)fps_range.min_fps;
+    mRequestedFpsRange[1] = (int32_t)fps_range.max_fps;
+
     LOGD("aeTargetFpsRange fps: [%f %f]",
             fps_range.min_fps, fps_range.max_fps);
+
+    // Workaround Qualcomm mm-camera backend AEC bug where high min FPS (such as [30, 30]
+    // in video recording / camcorder mode) restricts the low-light ISO gain tables and
+    // caps exposure time to 33.3ms, resulting in very dark video in dim/low-light scenes.
+    // The backend AEC expects min FPS <= 19.99 (ideally 15.0) to unlock full ISO range
+    // and dynamic shutter time down to 15fps.
+    if (CAMERA3_STREAM_CONFIGURATION_CONSTRAINED_HIGH_SPEED_MODE != mOpMode &&
+            fps_range.max_fps < MIN_FPS_FOR_BATCH_MODE) {
+        if (fps_range.min_fps > 15.0f) {
+            fps_range.min_fps = 15.0f;
+        }
+        if (fps_range.video_min_fps > 15.0f) {
+            fps_range.video_min_fps = 15.0f;
+        }
+    }
     /* In CONSTRAINED_HFR_MODE, sensor_fps is derived from aeTargetFpsRange as
      * follows:
      * ---------------------------------------------------------------|
@@ -9461,9 +9556,26 @@ int QCamera3HardwareInterface::translateToHalMetadata
         int64_t sensorExpTime =
                 frame_settings.find(ANDROID_SENSOR_EXPOSURE_TIME).data.i64[0];
         LOGD("setting sensorExpTime %lld", sensorExpTime);
-        if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_SENSOR_EXPOSURE_TIME,
-                sensorExpTime)) {
-            rc = BAD_VALUE;
+
+        uint8_t fwk_aeMode = ANDROID_CONTROL_AE_MODE_ON;
+        if (frame_settings.exists(ANDROID_CONTROL_AE_MODE)) {
+            fwk_aeMode = frame_settings.find(ANDROID_CONTROL_AE_MODE).data.u8[0];
+        }
+        if (fwk_aeMode == ANDROID_CONTROL_AE_MODE_OFF) {
+            if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_SENSOR_EXPOSURE_TIME,
+                    sensorExpTime)) {
+                rc = BAD_VALUE;
+            }
+            cam_intf_parm_manual_3a_t manual_exp;
+            manual_exp.previewOnly = FALSE;
+            manual_exp.value = (uint64_t)sensorExpTime;
+            if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_PARM_EXPOSURE_TIME,
+                    manual_exp)) {
+                rc = BAD_VALUE;
+            }
+            mIsManualExp = true;
+        } else if (mIsManualExp) {
+            mIsManualExp = false;
         }
     }
 
@@ -9488,9 +9600,39 @@ int QCamera3HardwareInterface::translateToHalMetadata
         if (sensorSensitivity > gCamCapability[mCameraId]->sensitivity_range.max_sensitivity)
                 sensorSensitivity = gCamCapability[mCameraId]->sensitivity_range.max_sensitivity;
         LOGD("clamp sensorSensitivity to %d", sensorSensitivity);
-        if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_SENSOR_SENSITIVITY,
-                sensorSensitivity)) {
-            rc = BAD_VALUE;
+
+        uint8_t fwk_aeMode = ANDROID_CONTROL_AE_MODE_ON;
+        if (frame_settings.exists(ANDROID_CONTROL_AE_MODE)) {
+            fwk_aeMode = frame_settings.find(ANDROID_CONTROL_AE_MODE).data.u8[0];
+        }
+
+        // Bridge manual sensitivity to CAM_INTF_PARM_ISO:
+        // - In manual mode (AE OFF): dispatch integer sensitivity directly to daemon
+        //   (mm-qcamera-daemon natively supports arbitrary integer ISO for values >= 9).
+        // - In auto mode (AE ON): do not spam CAM_INTF_PARM_ISO on every frame. When
+        //   transitioning back from manual mode, dispatch CAM_ISO_MODE_AUTO once to restore
+        //   unconstrained 3A dynamic AEC adaptation during video recording and preview.
+        if (fwk_aeMode == ANDROID_CONTROL_AE_MODE_OFF) {
+            if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_SENSOR_SENSITIVITY,
+                    sensorSensitivity)) {
+                rc = BAD_VALUE;
+            }
+
+            cam_intf_parm_manual_3a_t manual_iso;
+            manual_iso.previewOnly = FALSE;
+            manual_iso.value = (uint64_t)sensorSensitivity;
+            if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_PARM_ISO, manual_iso)) {
+                rc = BAD_VALUE;
+            }
+            mIsManualIso = true;
+        } else if (mIsManualIso) {
+            cam_intf_parm_manual_3a_t auto_iso;
+            auto_iso.previewOnly = FALSE;
+            auto_iso.value = (uint64_t)CAM_ISO_MODE_AUTO;
+            if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_PARM_ISO, auto_iso)) {
+                rc = BAD_VALUE;
+            }
+            mIsManualIso = false;
         }
     }
 
@@ -9647,7 +9789,7 @@ int QCamera3HardwareInterface::translateToHalMetadata
     }
 
     if (frame_settings.exists(ANDROID_CONTROL_AE_REGIONS)) {
-        cam_area_t roi;
+        cam_area_t roi = {};
         bool reset = true;
         convertFromRegions(roi, request->settings, ANDROID_CONTROL_AE_REGIONS);
 
@@ -9664,7 +9806,7 @@ int QCamera3HardwareInterface::translateToHalMetadata
     }
 
     if (frame_settings.exists(ANDROID_CONTROL_AF_REGIONS)) {
-        cam_area_t roi;
+        cam_area_t roi = {};
         bool reset = true;
         convertFromRegions(roi, request->settings, ANDROID_CONTROL_AF_REGIONS);
 
@@ -9697,7 +9839,7 @@ int QCamera3HardwareInterface::translateToHalMetadata
     // TNR
     if (frame_settings.exists(QCAMERA3_TEMPORAL_DENOISE_ENABLE) &&
         frame_settings.exists(QCAMERA3_TEMPORAL_DENOISE_PROCESS_TYPE)) {
-        cam_denoise_param_t tnr;
+        cam_denoise_param_t tnr = {};
         tnr.denoise_enable = frame_settings.find(QCAMERA3_TEMPORAL_DENOISE_ENABLE).data.u8[0];
         tnr.process_plates =
             (cam_denoise_process_type_t)frame_settings.find(

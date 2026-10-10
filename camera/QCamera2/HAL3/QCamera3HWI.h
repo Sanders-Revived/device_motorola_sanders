@@ -480,6 +480,9 @@ private:
     uint32_t mFirstFrameNumberInBatch;
     camera3_stream_t mDummyBatchStream;
     bool mNeedSensorRestart;
+    bool mIsManualExp;
+    bool mIsManualIso;
+    int32_t mRequestedFpsRange[2];
     uint32_t mMinInFlightRequests;
     uint32_t mMaxInFlightRequests;
 
@@ -538,10 +541,6 @@ private:
     QCamera3HeapMemory *m_pRelCamSyncHeap;
     cam_sync_related_sensors_event_info_t *m_pRelCamSyncBuf;
     cam_sync_related_sensors_event_info_t m_relCamSyncInfo;
-
-    //The offset between BOOTTIME and MONOTONIC timestamps
-    nsecs_t mBootToMonoTimestampOffset;
-    bool mUseAVTimer;
 };
 
 }; // namespace qcamera
