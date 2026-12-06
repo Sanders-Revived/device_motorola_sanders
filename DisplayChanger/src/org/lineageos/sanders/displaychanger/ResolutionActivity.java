@@ -716,18 +716,13 @@ public final class ResolutionActivity extends Activity {
             final int targetDensity = calculatePreservedDensity(
                     current, targetSmallestDimension);
 
-            // WindowManager applies size and density as separate display configurations. Apply
-            // first the change that makes the intermediate UI smaller, avoiding an oversized
-            // SystemUI while the second configuration is still being propagated.
-            if (targetSmallestDimension < current.getSmallestDimension()) {
-                // Going to 720p: lower density first, then reduce the logical size.
-                setForcedDensity(windowManager, targetDensity);
-                applyDisplaySize(windowManager, targetSize, initialSize);
-            } else {
-                // Restoring 1080p: increase the logical size first, then restore density.
-                applyDisplaySize(windowManager, targetSize, initialSize);
-                setForcedDensity(windowManager, targetDensity);
-            }
+            // WindowManager applies size and density as separate display configurations. Keep
+            // the order identical in both directions: the logical size is persisted first and
+            // the density follows it. This matches the order used when WindowManager restores
+            // the settings during boot and avoids exposing a 1080p/280-dpi intermediate state
+            // while switching to 720p.
+            applyDisplaySize(windowManager, targetSize, initialSize);
+            setForcedDensity(windowManager, targetDensity);
             context.getContentResolver().notifyChange(DisplaySummaryProvider.SUMMARY_URI, null);
         }
 
