@@ -97,6 +97,7 @@ PRODUCT_COPY_FILES += \
 
 # Display / Graphics
 $(call soong_config_set_bool,libui,legacy_gralloc,true)
+$(call soong_config_set,qtidisplay,target_kernel_version,4.9)
 $(call soong_config_set_bool,surfaceflinger,register_displayservice,true)
 
 PRODUCT_PACKAGES += \
@@ -121,10 +122,6 @@ TARGET_NOT_SUPPORT_VULKAN_FEATURE_LEVEL_1 := true
 PRODUCT_PACKAGES += \
     android.hardware.drm-service.clearkey \
     android.hardware.drm@1.4.vendor
-
-# DTV (ISDB-T)
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/configs/check_device.sh:install/bin/check_device.sh
 
 # Fingerprint
 PRODUCT_PACKAGES += \
@@ -273,10 +270,6 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/com.android.nfc_extras.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/com.android.nfc_extras.xml \
     frameworks/native/data/etc/com.nxp.mifare.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/com.nxp.mifare.xml
 
-# Overlays
-DEVICE_PACKAGE_OVERLAYS += \
-    $(LOCAL_PATH)/overlay-lineage
-
 PRODUCT_PACKAGES += \
     FrameworksResSanders \
     SettingsResSanders \
@@ -329,7 +322,7 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.software.vulkan.deqp.level-2020-03-01.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.vulkan.deqp.level.xml
 
 # Power & Performance
-$(call soong_config_set_bool,qtipower,interaction_boost,true)
+$(call soong_config_set,qtipower,interaction_boost,true)
 
 PRODUCT_PACKAGES += \
     android.hardware.power-service-qti \

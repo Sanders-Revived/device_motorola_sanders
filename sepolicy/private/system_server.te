@@ -1,0 +1,2 @@
+# xtra-daemon control
+set_prop(system_server, xtra_control_prop)
