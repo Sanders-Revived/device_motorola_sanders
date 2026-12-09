@@ -40,6 +40,10 @@ camera.disable_zsl_mode=true
 # Charger
 ro.charger.enable_suspend=true
 
+# Dalvik
+dalvik.vm.systemservercompilerfilter=speed-profile
+dalvik.vm.systemuicompilerfilter=speed
+
 # Display & Graphics
 debug.renderengine.backend=skiaglthreaded
 debug.sf.hw=0
