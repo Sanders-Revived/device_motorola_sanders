@@ -90,13 +90,7 @@ service qcamerasvr /vendor/bin/mm-qcamera-daemon
     group camera system inet input graphics
 
 on init
-   write /dev/stune/foreground/schedtune.sched_boost_no_override 1
-   write /dev/stune/top-app/schedtune.sched_boost_no_override 1
-   write /dev/stune/schedtune.colocate 0
-   write /dev/stune/background/schedtune.colocate 0
-   write /dev/stune/foreground/schedtune.colocate 0
-   write /dev/stune/top-app/schedtune.colocate 1
-   write /sys/module/qpnp_rtc/parameters/poweron_alarm 1
+    write /sys/module/qpnp_rtc/parameters/poweron_alarm 1
 
 # FM
 on property:hw.fm.init=0
@@ -201,6 +195,58 @@ on property:vendor.post_boot.parsed=1
     write /dev/cpuset/restricted/cpus 0-3
 
     write /proc/sys/vm/page-cluster 0
+
+    write /dev/cpuctl/top-app/cpu.uclamp.max max
+    write /dev/cpuctl/top-app/cpu.uclamp.min 20
+    write /dev/cpuctl/top-app/cpu.uclamp.boosted 1
+    write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+
+    write /dev/cpuctl/foreground/cpu.uclamp.max max
+    write /dev/cpuctl/foreground/cpu.uclamp.min 10
+    write /dev/cpuctl/foreground/cpu.uclamp.boosted 0
+    write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
+
+    write /dev/cpuctl/foreground_window/cpu.uclamp.max max
+    write /dev/cpuctl/foreground_window/cpu.uclamp.min 10
+    write /dev/cpuctl/foreground_window/cpu.uclamp.boosted 0
+    write /dev/cpuctl/foreground_window/cpu.uclamp.latency_sensitive 1
+
+    write /dev/cpuctl/background/cpu.uclamp.max 50
+    write /dev/cpuctl/background/cpu.uclamp.min 0
+    write /dev/cpuctl/background/cpu.uclamp.boosted 0
+    write /dev/cpuctl/background/cpu.uclamp.latency_sensitive 0
+
+    write /dev/cpuctl/system-background/cpu.uclamp.max 60
+    write /dev/cpuctl/system-background/cpu.uclamp.min 0
+    write /dev/cpuctl/system-background/cpu.uclamp.boosted 0
+    write /dev/cpuctl/system-background/cpu.uclamp.latency_sensitive 0
+
+    write /dev/cpuctl/dex2oat/cpu.uclamp.max 60
+    write /dev/cpuctl/dex2oat/cpu.uclamp.min 0
+    write /dev/cpuctl/dex2oat/cpu.uclamp.boosted 0
+    write /dev/cpuctl/dex2oat/cpu.uclamp.latency_sensitive 0
+
+    write /dev/cpuctl/camera-daemon/cpu.uclamp.max max
+    write /dev/cpuctl/camera-daemon/cpu.uclamp.min 10
+    write /dev/cpuctl/camera-daemon/cpu.uclamp.boosted 0
+    write /dev/cpuctl/camera-daemon/cpu.uclamp.latency_sensitive 1
+
+    write /dev/cpuctl/rt/cpu.uclamp.max max
+    write /dev/cpuctl/rt/cpu.uclamp.min 0
+    write /dev/cpuctl/rt/cpu.uclamp.boosted 0
+    write /dev/cpuctl/rt/cpu.uclamp.latency_sensitive 1
+
+    write /dev/cpuctl/nnapi-hal/cpu.uclamp.max max
+    write /dev/cpuctl/nnapi-hal/cpu.uclamp.min 0
+    write /dev/cpuctl/nnapi-hal/cpu.uclamp.boosted 0
+    write /dev/cpuctl/nnapi-hal/cpu.uclamp.latency_sensitive 1
+
+    write /dev/cpuctl/system/cpu.uclamp.max 80
+    write /dev/cpuctl/system/cpu.uclamp.min 0
+    write /dev/cpuctl/system/cpu.uclamp.boosted 0
+    write /dev/cpuctl/system/cpu.uclamp.latency_sensitive 0
+
+    setprop vendor.powerhal.init 1
 
 service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service
     override

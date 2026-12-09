@@ -166,6 +166,7 @@ case "$target" in
 
                 # VM & uclamp tuning
                 echo 50 > /proc/sys/vm/vfs_cache_pressure
+                echo 96 > /proc/sys/kernel/sched_util_clamp_min_rt_default
             ;;
         esac
     ;;
