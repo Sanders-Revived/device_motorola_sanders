@@ -37,6 +37,7 @@ PRODUCT_SHIPPING_API_LEVEL := 25
 PRODUCT_SOONG_NAMESPACES += \
     $(LOCAL_PATH) \
     hardware/motorola \
+    hardware/qcom-caf/common/libqti-perfd-client \
     vendor/qcom/opensource/usb/etc
 
 # ANT+ interface required by com.dsi.ant@1.0-impl and libbt-hidlclient
@@ -335,8 +336,7 @@ $(call soong_config_set_bool,qtipower,interaction_boost,true)
 PRODUCT_PACKAGES += \
     android.hardware.power-service-qti \
     android.hardware.power@1.2.vendor \
-    libqti-perfd-client \
-    vendor.qti.hardware.perf@2.2.vendor
+    libqti-perfd-client
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/powerhint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.xml
