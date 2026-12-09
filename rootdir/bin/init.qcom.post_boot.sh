@@ -163,6 +163,9 @@ case "$target" in
 
                 # Set Read ahead values
                 configure_read_ahead_kb_values
+
+                # VM & uclamp tuning
+                echo 50 > /proc/sys/vm/vfs_cache_pressure
             ;;
         esac
     ;;
