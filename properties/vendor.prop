@@ -78,6 +78,7 @@ media.msm8956hw=0
 mmp.enable.3g2=true
 
 # Perf
+vendor.powerhal.disp.idle_support=false
 
 # Radio & Telephony
 persist.data.netmgrd.qos.enable=true
