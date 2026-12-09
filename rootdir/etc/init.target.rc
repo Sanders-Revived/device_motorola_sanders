@@ -191,3 +191,6 @@ on property:init.svc.vendor.per_mgr=running
 
 on property:sys.shutdown.requested=*
     stop vendor.per_proxy
+
+on property:vendor.post_boot.parsed=1
+    write /proc/sys/vm/page-cluster 0
