@@ -307,6 +307,9 @@
     <!-- Keep launcher APKs and ART files reclaimable -->
     <integer name="config_pinnerHomePinBytes">0</integer>
 
+    <!-- Do not pin camera APK/odex on 3 GB RAM devices -->
+    <bool name="config_pinnerCameraApp">false</bool>
+
     <!-- List supported color modes. -->
     <integer-array name="config_availableColorModes">
         <item>0</item> <!-- COLOR_MODE_NATURAL -->
