@@ -31,3 +31,6 @@
 # Radio / RFS
 /data/vendor/misc/cutback(/.*)?                               u:object_r:vendor_radio_data_file:s0
 /data/vendor/tombstones/rfs(/.*)?                             u:object_r:rfs_tombstone_data_file:s0
+
+# Thermal
+/(vendor|system/vendor)/bin/hw/android\.hardware\.thermal-service\.qti\.sanders u:object_r:hal_thermal_default_exec:s0
