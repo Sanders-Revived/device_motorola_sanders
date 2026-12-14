@@ -1,6 +1,4 @@
 vendor.net.qmi.rev_ip_info u:object_r:vendor_radio_prop:s0
-vendor.powerhal.state u:object_r:power_prop:s0
-vendor.powerhal.audio u:object_r:power_prop:s0
 vendor.ril.                u:object_r:vendor_radio_prop:s0
 rild.libpath               u:object_r:vendor_radio_prop:s0
 vendor.rmnet_vnd.rps_mask  u:object_r:vendor_usb_prop:s0
@@ -51,7 +49,6 @@ persist.data.netmgrd.qos.enable     u:object_r:vendor_default_prop:s0 exact bool
 
 # Bluetooth
 persist.vendor.bt.            u:object_r:vendor_bluetooth_prop:s0
-persist.vendor.bt.address     u:object_r:vendor_bluetooth_prop:s0
 
 # Audio
 ro.qc.sdk.audio.              u:object_r:vendor_audio_prop:s0
