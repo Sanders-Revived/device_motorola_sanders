@@ -283,7 +283,8 @@ PRODUCT_PACKAGES += \
     FrameworksResSanders \
     SettingsResSanders \
     SystemUIResSanders \
-    TelephonyResSanders
+    TelephonyResSanders \
+    TetheringConfigOverlay
 
 # Partitions & Mount points
 PRODUCT_PACKAGES += \

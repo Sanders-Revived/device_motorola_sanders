@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     The 4.9 kernel's rmnet interfaces use Qualcomm's ARPHRD_RAWIP value 530.
+     Disable the mainline tethering BPF fast path so forwarding uses the normal
+     software tethering path instead of attempting tc attachment on rmnet.
+-->
+<resources>
+    <bool translatable="false" name="config_tether_enable_bpf_offload">false</bool>
+</resources>
